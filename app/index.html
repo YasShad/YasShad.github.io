@@ -212,7 +212,7 @@ function picks(){
   $("picks").innerHTML=h;
 }
 function isInvoice(){var d=derived();return is("exp")&&!S.other&&!personal(d)&&d.kind==="s"&&!d.material&&!S.noInv}
-// ملف أنا وبابا وحجاج و«أخرى» والوارد عليهم: من غير صورة
+// الملفات الشخصية و«أخرى»: من غير صورة
 function takesPhotos(){var d=derived();if(personal(d)||is("exp")&&S.other)return false;return is("exp")||is("inc")||is("wd")||is("disc")||op("cust")||op("tmp")}
 function photoBlock(key,title){
   return '<span class="lb">'+title+'</span><div class="row"><label class="pick">📷 صوّر<input type="file" accept="image/*" capture="environment" data-photo="'+key+'"></label><label class="pick">🖼️ من المعرض<input type="file" accept="image/*" multiple data-photo="'+key+'"></label></div>'+
