@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>تسجيل</title>
+<title>حسابات</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <meta name="theme-color" content="#1f7fd1">
@@ -337,7 +337,9 @@ function autoSerial(){
 }
 function takesPhotos(){var d=derived();if(personal(d)||is("exp")&&S.other)return false;return is("exp")||is("inc")||is("wd")||is("disc")||op("cust")||op("tmp")}
 function photoBlock(key,title){
-  return '<span class="lb">'+title+'</span><div class="row"><label class="pick">📷 صوّر<input type="file" accept="image/*" capture="environment" data-photo="'+key+'"></label><label class="pick">🖼️ من المعرض<input type="file" accept="image/*" multiple data-photo="'+key+'"></label></div>'+
+  // صورة التحويل من الصور بس، والبيان تصوير أو من الصور
+  var shoot=key==="inv"?'<label class="pick">📷 صوّر<input type="file" accept="image/*" capture="environment" data-photo="'+key+'"></label>':'';
+  return '<span class="lb">'+title+'</span><div class="row">'+shoot+'<label class="pick">🖼️ الصور<input type="file" accept="image/*" multiple data-photo="'+key+'"></label></div>'+
     (S[key].length?'<div class="note">✅ أُرفقت '+S[key].length+' <button class="link" data-k="rm" data-v="'+key+'">إزالة</button></div>':'');
 }
 function attach(){
