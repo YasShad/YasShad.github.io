@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>تسجيل</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#1f7fd1">
 <style>
 :root{--bg:#eef1f4;--card:#fff;--ink:#17212b;--mut:#66737f;--line:#d9e0e6;--acc:#1f7fd1;--accink:#fff;--warn:#fff3d6;--warnink:#7a5200;--ok:#e5f5ea;--okink:#1d6b39}
 @media (prefers-color-scheme:dark){:root{--bg:#0e1621;--card:#17212b;--ink:#eef3f7;--mut:#8fa0ae;--line:#2b3947;--acc:#3a95e0;--warn:#3a2f14;--warnink:#ffd780;--ok:#16301f;--okink:#8fe0a8}}
@@ -62,6 +64,8 @@ pre{white-space:pre-wrap;font:inherit;background:var(--bg);border-radius:10px;pa
 <body>
 <div class="wrap">
   <div class="demo hide" id="banner"></div>
+  <div id="pair"></div>
+  <div id="queue"></div>
   <div class="row tabs" id="tabs"></div>
   <div id="result"></div>
   <div id="form" class="hide">
@@ -76,17 +80,16 @@ pre{white-space:pre-wrap;font:inherit;background:var(--bg);border-radius:10px;pa
   <div class="miss" id="miss"></div>
   <div class="acts"><button id="go"></button><button id="only">سجّل فقط</button></div>
 </div></div>
+<script src="queue.js"></script>
 <script>
 "use strict";
-var TG=window.Telegram&&window.Telegram.WebApp, INIT=TG?TG.initData:"";
-// عنوان البوت بييجي في رابط الزرار اللي في شات صاحبه بس، ومش مكتوب في الصفحة
-var API=new URLSearchParams(location.search).get("api")||"";
-if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(API))API="";
+var TG=null, INIT="", AUTH=null, Q=window.RecQueue, RUN=null, ITEMS=[], timerQ=null;
+var APIRE=/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
 var C=null, S, sending=false;
 var TABS={exp:"مصروف",inc:"دفعة عميل",disc:"خصم علينا",wd:"سحب أرباح",more:"المزيد"};
 var OPS=[["box","الصندوق"],["cust","عهدة"],["tmp","مبلغ مؤقت"],["loan","قرض"],["repay","سداد قرض"],["agr","اتفاق / إنجاز"],["sup","يوميات الإشراف"],["query","استعلام"],["prev","إلغاء / تعديل"]];
 var SAFE_BTN={c:"CIB",f:"FIB",t:"خزينة",y:"عهدة"}, DEST_BTN={c:"CIB",f:"FIB",k:"كاش"};
-function blank(){return{tab:"exp",op:"box",amount:"",item:"",site:null,safe:null,move:null,dest:null,kind:null,band:null,craft:null,supplier:"",noInv:false,other:false,fee:null,who:null,dir:null,client:null,person:null,agr:"new",agrPick:null,pct:"",sup:null,q:null,serial:null,tx:[],inv:[],custom:null,pkey:null,grpOpen:false,editing:false,open:{},rid:null,sentBody:null,confirm:false,newSentence:""}}
+function blank(){return{tab:"exp",op:"box",amount:"",item:"",site:null,safe:null,move:null,dest:null,kind:null,band:null,craft:null,supplier:"",noInv:false,other:false,fee:null,who:null,dir:null,client:null,person:null,agr:"new",agrPick:null,pct:"",sup:null,q:null,serial:null,tx:[],inv:[],custom:null,grpOpen:false,editing:false,open:{},rid:null,sentBody:null,confirm:false,newSentence:""}}
 var $=function(id){return document.getElementById(id)};
 function esc(s){return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
 function norm(t){return String(t||"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه").replace(/ى/g,"ي").toLowerCase().replace(/\s+/g," ").trim()}
@@ -97,34 +100,131 @@ function has(words){var t=norm(S.item).split(" ").map(function(w){return w.repla
 function is(t){return S.tab===t}
 function op(o){return S.tab==="more"&&S.op===o}
 
-function call(req){
-  req.init=INIT;
-  return fetch(API,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({app:req})}).then(function(r){return r.json()});
-}
+function call(req){return Q.call(AUTH,req)}
 function banner(t){$("banner").textContent=t;$("banner").classList.toggle("hide",!t)}
 // القوائم بتتحفظ على الموبايل: الشاشة بتفتح بيها على طول، وبتتحدث من البوت في الخلفية
 var CACHE="cfg1";
 function readCache(){try{var c=JSON.parse(localStorage.getItem(CACHE));return c&&c.ok?c:null}catch(e){return null}}
 function writeCache(c){try{c?localStorage.setItem(CACHE,JSON.stringify(c)):localStorage.removeItem(CACHE)}catch(e){}}
-function show(){$("form").classList.remove("hide");$("bar").classList.remove("hide");render()}
-function load(){
-  if(!INIT||!API){banner("افتح الشاشة من زرار «تسجيل» في شات البوت.");return}
-  var old=readCache();
-  if(old){C=old;C.stale=true;banner("");show()}else banner("جارٍ التحميل… (أول مرة بس)");
+function show(){$("form").classList.remove("hide");$("bar").classList.remove("hide");$("tabs").classList.remove("hide");render()}
+function hideForm(){$("form").classList.add("hide");$("bar").classList.add("hide");$("tabs").classList.add("hide")}
+// دوال تركيب الرسالة بتيجي من البوت بعد التحقق، فبتشتغل فورًا ومن غير نت
+function makeRun(){
+  RUN=null;if(!C||!C.logic)return;
+  var fmt=function(d){var p={};new Intl.DateTimeFormat("en-GB",{timeZone:"Africa/Cairo",day:"2-digit",month:"2-digit",year:"numeric"}).formatToParts(d).forEach(function(x){p[x.type]=x.value});return p.day+"/"+p.month+"/"+p.year};
+  try{
+    RUN=new Function("PropertiesService","Utilities","Logger","getAccTemplates","readSupervisorRows","pendingRowsFor","readAgreements","supervisorSheet",C.logic+"\nreturn appPreview;")(
+      {getScriptProperties:function(){return{getProperty:function(){return "x"}}}},{formatDate:fmt},{log:function(){}},
+      function(){return C.templates||{}},function(){return C.supervisor},
+      function(rows,site){return rows.filter(function(x){return norm(x.site)===norm(site)})},
+      function(){return C.agreements},function(){return null});
+  }catch(e){RUN=null}
+}
+function refresh(){
   call({action:"config"}).then(function(r){
     if(!r.ok){
-      if(r.error==="auth"){writeCache(null);C=null;$("form").classList.add("hide");$("bar").classList.add("hide");banner("غير مسموح. أغلق الشاشة وافتحها من شات البوت.")}
+      if(r.error==="auth"){writeCache(null);C=null;hideForm();if(!INIT){Q.setMeta("auth",null);AUTH=null;pairScreen("الربط اتلغى. اكتب «ربط التطبيق» في شات البوت.")}else banner("غير مسموح. أغلق التطبيق وافتحها من شات البوت.")}
       else banner("تعذّر تحديث القوائم: "+r.error);
       return;
     }
-    writeCache(r);var first=!C;C=r;banner("");
+    writeCache(r);var first=!C;C=r;makeRun();banner("");
     if(first){show();return}
     // مايقطعش الكتابة في خانة جوه الكروت
     var f=document.activeElement;
     if($("form").classList.contains("hide"))return;
     if(f&&f.tagName==="INPUT"&&($("picks").contains(f)||$("attach").contains(f)))return;
     render();
-  }).catch(function(){banner(C?"مفيش اتصال بالبوت. القوائم من آخر مرة.":"مفيش اتصال بالبوت. أغلق الشاشة وافتحها تاني.")});
+  }).catch(function(){banner(C?"مفيش نت: تقدر تسجّل، والقيد يفضل في الانتظار.":"مفيش اتصال. أول فتح محتاج نت.")});
+}
+function load(){
+  var old=readCache();
+  if(old){C=old;C.stale=true;makeRun();banner("");show()}else banner("جارٍ التحميل… (أول مرة بس)");
+  refresh();flush();
+}
+
+// ===== الربط =====
+function parseLink(t){
+  try{var u=new URL(String(t).trim()),api=u.searchParams.get("api")||"",m=u.hash.match(/pair=([0-9a-f]{20,64})/);return APIRE.test(api)&&m?{api:api,code:m[1]}:null}catch(e){return null}
+}
+function pairScreen(msg,link){
+  hideForm();banner(msg||"");
+  $("pair").innerHTML='<div class="card"><span class="lb">ربط هذا الهاتف</span>'+(link?'':'<input id="link" placeholder="الصق رابط الربط هنا">')+
+    '<div class="row" style="margin-top:10px"><button id="pairBtn" class="on">اربط هذا الهاتف</button></div><div class="note">الرابط يرسله البوت حين تكتب «ربط التطبيق».</div></div>';
+  pairScreen.link=link||null;
+}
+function doPair(){
+  var l=pairScreen.link||parseLink($("link").value);
+  if(!l){banner("الرابط مش صحيح.");return}
+  banner("جارٍ الربط…");
+  Q.call({api:l.api},{action:"pair",code:l.code}).then(function(r){
+    if(!r.ok){pairScreen(r.error);return}
+    AUTH={api:l.api,key:r.key};
+    return Q.setMeta("auth",AUTH).then(function(){
+      history.replaceState(null,"",location.pathname);$("pair").innerHTML="";
+      if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+      load();
+    });
+  }).catch(function(){pairScreen("مفيش اتصال. حاول تاني.",l)});
+}
+var installEvent=null;
+addEventListener("beforeinstallprompt",function(e){e.preventDefault();installEvent=e;drawQueue()});
+
+// ===== قائمة الانتظار =====
+function flush(){
+  if(!AUTH)return Promise.resolve();
+  return Q.flush(AUTH).catch(function(e){if(e&&e.message==="auth")banner("الربط اتلغى أو انتهت الجلسة. المنتظر محفوظ.")}).then(loadQueue);
+}
+function loadQueue(){
+  return Q.all().then(function(a){
+    ITEMS=a;
+    a.filter(function(x){return x.status==="done"&&x.seen}).forEach(function(x){Q.del(x.rid)});
+    ITEMS=a.filter(function(x){return !(x.status==="done"&&x.seen)});
+    drawQueue();
+    clearTimeout(timerQ);
+    if(ITEMS.some(function(x){return x.status==="waiting"}))timerQ=setTimeout(flush,30000);
+  });
+}
+function drawQueue(){
+  var h=installEvent?'<div class="card"><div class="row"><button id="install" class="on">ثبّت التطبيق على الهاتف</button></div></div>':'';
+  var wait=ITEMS.filter(function(x){return x.status==="waiting"}).length,bad=ITEMS.filter(function(x){return x.status==="review"||x.status==="unsent"}).length,done=ITEMS.filter(function(x){return x.status==="done"&&x.late}).length;
+  if(wait||bad||done){
+    h+='<button class="sum" data-q="toggle"><b>⏳ في الانتظار: '+wait+(bad?' · ⚠️ للمراجعة: '+bad:'')+(done?' · ✅ أُرسل: '+done:'')+'</b><small>'+(drawQueue.open?"▴":"▾")+'</small></button>';
+    if(drawQueue.open)h+=ITEMS.filter(function(x){return x.status!=="done"||x.late}).map(function(x){
+      var r=x.result||{},btn="",why="";
+      if(x.status==="waiting"){why="⏳ لم يُسجَّل بعد";btn='<button data-q="edit" data-r="'+x.rid+'">تعديل</button><button data-q="del" data-r="'+x.rid+'">'+(drawQueue.confirm===x.rid?"تأكيد الحذف":"حذف")+'</button>'}
+      else if(x.status==="done"){why="✅ اتسجل"+(r.sent?" واتبعت":"");btn='<button data-q="del" data-r="'+x.rid+'">إخفاء</button>'}
+      else if(x.status==="unsent"){why="⚠️ اتسجل، ورسالة المحاسب لم تُرسل. أرسلها من الشات.";btn='<button data-q="del" data-r="'+x.rid+'">تم</button>'}
+      else{
+        why="⚠️ لم يُسجَّل: "+(r.error||(r.log||[]).join(" — "));
+        if(r.now||r.serial)btn='<button data-q="ok" data-r="'+x.rid+'" class="on">موافق، أرسل</button>';
+        else if(r.check)why="⚠️ "+(r.error||"")+" راجع الشات والملف.";
+        btn+=(r.check?'':'<button data-q="edit" data-r="'+x.rid+'">تعديل</button>')+'<button data-q="del" data-r="'+x.rid+'">'+(drawQueue.confirm===x.rid?"تأكيد الحذف":"حذف")+'</button>';
+      }
+      var msg=r.now?r.now.text:x.req.shown&&x.req.shown.text;
+      return '<div class="card"><pre>'+esc(x.req.sentence)+'</pre><div class="note">'+esc(why)+'</div>'+
+        (r.serial?'<div class="note">مسلسل البيان الجديد: '+esc(r.serial)+'</div>':'')+(msg&&x.status!=="done"?'<pre style="margin-top:6px">'+esc(msg)+'</pre>':'')+
+        '<div class="row" style="margin-top:8px">'+btn+'</div></div>';
+    }).join("");
+  }
+  $("queue").innerHTML=h;
+}
+function queueAction(a,rid){
+  if(a==="toggle"){drawQueue.open=!drawQueue.open;drawQueue();return}
+  var it=ITEMS.filter(function(x){return x.rid===rid})[0];if(!it)return;
+  if((a==="del"||a==="edit")&&it.status==="waiting"&&it.tried&&drawQueue.confirm!==rid){drawQueue.confirm=rid;banner("القيد ده اتحاول إرساله، وممكن يكون وصل. راجع الشات، ثم اضغط تاني.");drawQueue();return}
+  Q.lock(function(){
+    return Q.get(rid).then(function(cur){
+      if(!cur||cur.status!==it.status)return;
+      if(a==="ok"){
+        var r=cur.result;
+        if(r.now)cur.req.shown={base:r.now.text,text:r.now.text,group:r.now.group,second:r.now.second};
+        if(r.serial){cur.req.serialSeen=r.serial;cur.req.choices.serial=r.serial}
+        cur.status="waiting";delete cur.result;return Q.put(cur);
+      }
+      if(a==="edit"&&cur.state){S=Object.assign(blank(),cur.state);$("amount").value=S.amount;$("item").value=S.item;$("result").innerHTML="";show()}
+      return Q.del(rid);
+    });
+  }).then(function(){drawQueue.confirm=null;banner("");return a==="ok"?flush():loadQueue()});
 }
 
 function usesSite(){return S.tab!=="more"||["box","agr","sup"].indexOf(S.op)>=0}
@@ -217,7 +317,7 @@ function picks(){
   }else if(is("inc"))h+=card("استُلم على","dest",C.dests.map(function(x){return[x.k,DEST_BTN[x.k]]}),d.dest);
   else if(is("disc"))h+=card("الدفع","move",[["i","إنستا"],["b","بنك"],["k","كاش"]],d.move);
   else if(is("wd")){
-    h+=card("السحب لمن","who",[["me","أنا"],["p",C.partners[d.site]||"الشريك"]],S.who)+safeCard(d);
+    h+=card("السحب لمن","who",[["me","أنا"],["p",C.partners[d.site]||"الشريك"]],S.who)+(S.who==="me"?"":safeCard(d));
   }else if(!S.other){
     h+=safeCard(d)+card("النوع","kind",[["c","مقاول"],["s","مورد"]],d.kind);
     if(d.kind==="c")h+=card("الصانع","craft",pairs(C.crafts),d.craft,input("craft",d.craft,"أو اكتب اسم الصانع"));
@@ -229,6 +329,12 @@ function picks(){
 }
 function isInvoice(){var d=derived();return is("exp")&&!S.other&&!personal(d)&&d.kind==="s"&&!d.material&&!S.noInv}
 // الملفات الشخصية و«أخرى»: من غير صورة
+// لو فيه بيانات منتظرة، التالي بعدها
+function autoSerial(){
+  var n=C.nextSerial;
+  ITEMS.forEach(function(x){if(x.status!=="done"&&x.req.serialSeen)n=Math.max(n,Number(x.req.choices.serial||x.req.serialSeen)+1)});
+  return n;
+}
 function takesPhotos(){var d=derived();if(personal(d)||is("exp")&&S.other)return false;return is("exp")||is("inc")||is("wd")||is("disc")||op("cust")||op("tmp")}
 function photoBlock(key,title){
   return '<span class="lb">'+title+'</span><div class="row"><label class="pick">📷 صوّر<input type="file" accept="image/*" capture="environment" data-photo="'+key+'"></label><label class="pick">🖼️ من المعرض<input type="file" accept="image/*" multiple data-photo="'+key+'"></label></div>'+
@@ -236,8 +342,8 @@ function photoBlock(key,title){
 }
 function attach(){
   var h="";
-  if(takesPhotos())h+=photoBlock("tx","صورة التحويل")+'<div class="note">صورة أرسلتها في الشات قبل فتح الشاشة تُرفق أيضًا.</div>';
-  if(isInvoice())h+='<div style="margin-top:12px">'+photoBlock("inv","صورة البيان")+'</div><label for="serial" style="margin-top:10px">مسلسل البيان (قابل للتعديل، والعدّ يكمل منه)</label><input class="serial" id="serial" inputmode="numeric" value="'+esc(S.serial===null?C.nextSerial:S.serial)+'">';
+  if(takesPhotos())h+=photoBlock("tx","صورة التحويل")+'<div class="note">صورة أرسلتها في الشات قبل فتح التطبيق تُرفق أيضًا.</div>';
+  if(isInvoice())h+='<div style="margin-top:12px">'+photoBlock("inv","صورة البيان")+'</div><label for="serial" style="margin-top:10px">مسلسل البيان (قابل للتعديل، والعدّ يكمل منه)</label><input class="serial" id="serial" inputmode="numeric" value="'+esc(S.serial===null?autoSerial():S.serial)+'">';
   $("attach").innerHTML=h;$("attach").classList.toggle("hide",!h);
 }
 
@@ -294,6 +400,7 @@ function previewPlan(){
     if(is("inc")||silent(d))none="لا رسالة محاسب لهذا الملف.";
     else{x.t="me";need(b.amount,"المبلغ");need(d.text,"البيان");need(d.safe,"دفعت من");if(transfer(d.safe))need(S.fee!==null,"برسوم أو بدون")}
   }
+  else if(o==="wd"&&S.who==="me"){x.t="wdme";need(b.amount,"المبلغ");need(d.site,"الموقع")}
   else if(is("exp")&&S.other)none="تبويب «أخرى» بلا رسالة محاسب.";
   else if(o==="sup"){if(S.sup==="day")none="اليومية بلا رسالة محاسب.";else{need(S.sup,"يومية أو تسوية");need(d.site,"الموقع");need(d.safe,"دفعت من")}}
   else if(o==="agr"){
@@ -308,53 +415,60 @@ function previewPlan(){
     else if(o==="disc"){need(d.move,"الدفع");if(d.move==="k")none="خصم علينا كاش بلا رسالة محاسب."}
     else{
       need(d.safe,o==="tmp"?"الخزنة":"دفعت من");
-      if(o==="exp")need(d.kind,"مقاول أو مورد");
+      if(o==="exp"){need(d.kind,"مقاول أو مورد");need(S.band||d.guess,"البند")}
       if(o==="wd")need(S.who,"السحب لمن");
       if(o==="tmp"){need(S.dir,"وارد أو خارج");need(S.client,"العميل");if(S.dir==="out"&&transfer(d.safe))need(S.fee!==null,"برسوم أو بدون")}
     }
   }
   return{x:x,miss:miss,none:none,d:d};
 }
-var timer=null,cache={};
-// بتظهر لوحدها بعد ما الناقص يكمل، من غير طلب مع كل حرف
-function fetchPreview(x,key){
-  clearTimeout(timer);
-  timer=setTimeout(function(){
-    call({action:"preview",d:x}).then(function(r){cache[key]=r.ok?r:{error:1};if(S.pkey===key)preview()})
-      .catch(function(){cache[key]={error:1};if(S.pkey===key)preview()});
-  },700);
+function today(){return Math.floor(Date.now()/1000)}
+// النص من دوال البوت نفسها: فوري، ومن غير طلب
+function compose(plan){
+  if(!plan||plan.none||plan.miss.length||!RUN)return null;
+  var x=Object.assign({},plan.x,{ts:today(),dated:!navigator.onLine});
+  try{var r=RUN(x);return r&&r.text?{x:x,text:r.text,group:r.group,second:r.second||"",secondGroup:r.secondGroup||""}:null}catch(e){return null}
 }
+function canSendNow(d){
+  return ["box","query","loan","repay","prev"].indexOf(S.tab==="more"?S.op:"")<0&&!(personal(d)&&(silent(d)||is("inc")))&&!(is("exp")&&S.other)&&!(op("sup")&&S.sup==="day")&&!(is("disc")&&d.move==="k");
+}
+function ownerWd(){return is("wd")&&S.who==="me"}
 function preview(){
   var b=build(),d=b.d,plan=previewPlan(),h="";
   $("preview").classList.toggle("hide",!plan);
   if(plan){
     h='<div class="head"><span class="lb" style="margin:0">رسالة المحاسب</span>';
-    if(plan.none||plan.miss.length){
-      S.pkey=null;clearTimeout(timer);
-      h+='</div><div class="note">'+esc(plan.none||"تظهر بعد: "+plan.miss.join("، "))+'</div>';
-    }else{
-      var x=plan.x,key=JSON.stringify(x),r=cache[key];
-      if(S.pkey!==key){S.pkey=key;if(!r||r.error){delete cache[key];r=null;fetchPreview(x,key)}}
-      var text=S.custom!==null?S.custom:r&&r.text;
-      h+=(text&&x.t!=="me"?'<button id="editBtn">'+(S.editing?"تم":"تعديل")+'</button>':'')+'</div>';
-      var groups=x.t==="inc"?C.dests.map(function(g){return["dest",g.k,g.group]}):x.t==="disc"||x.t==="agr"?[]:C.safes.map(function(g){return["safe",g.k,g.group]});
+    if(plan.none||plan.miss.length)h+='</div><div class="note">'+esc(plan.none||"تظهر بعد: "+plan.miss.join("، "))+'</div>';
+    else{
+      var r=compose(plan),t=plan.x.t,fixed=t==="me"||t==="wdme",text=r&&(S.custom!==null&&!fixed?S.custom:r.text);
+      h+=(text&&!fixed?'<button id="editBtn">'+(S.editing?"تم":"تعديل")+'</button>':'')+'</div>';
+      var groups=t==="inc"?C.dests.map(function(g){return["dest",g.k,g.group]}):t==="disc"||t==="agr"||t==="wdme"?[]:C.safes.map(function(g){return["safe",g.k,g.group]});
       var shown=(r&&r.group)||"";
       if(groups.length)h+='<div class="row" style="margin-bottom:8px"><button data-k="grpOpen" data-v="x">إلى: «'+esc(shown||"…")+'» ▾</button></div>'+
         (S.grpOpen?'<div class="row wrapbtn" style="margin-bottom:8px">'+groups.map(function(g){return '<button data-k="'+g[0]+'" data-v="'+g[1]+'">'+esc(g[2])+'</button>'}).join("")+'</div><div class="note">اختيار الجروب يغيّر الخزنة والصيغة.</div>':'');
       else if(shown)h+='<div class="note">إلى: «'+esc(shown)+'»</div>';
       if(text)h+=S.editing?'<textarea id="edit">'+esc(text)+'</textarea>':'<pre>'+esc(text)+'</pre>';
-      else h+='<div class="note">'+(!r?"جارٍ العرض…":r.error?'تعذّر العرض. <button class="link" id="retry">حاول تاني</button>':"لا رسالة محاسب بهذه الاختيارات.")+'</div>';
+      else h+='<div class="note">'+(RUN?"لا رسالة محاسب بهذه الاختيارات.":"تعذّر تركيب الرسالة. افتح التطبيق والنت متاح.")+'</div>';
       if(r&&r.second)h+='<span class="lb" style="margin-top:10px">ورسالة إلى «'+esc(r.secondGroup)+'»</span><pre>'+esc(r.second)+'</pre>';
-      if(text&&(x.t==="exp"||x.t==="wd"))h+='<div class="note">معاينة: الوصف قد يختلف قليلًا عمّا يُرسل.</div>';
+      if(ownerWd())h+='<div class="note">هذه الرسالة تُرسل مع التسجيل دائمًا.</div>';
     }
   }
   $("preview").innerHTML=h;
-  var noBar=op("prev");$("bar").classList.toggle("hide",noBar);
-  var readOnly=op("query"),canSend=["box","query","loan","repay"].indexOf(S.tab==="more"?S.op:"")<0&&!(personal(d)&&(silent(d)||is("inc")))&&!(is("exp")&&S.other)&&!(op("sup")&&S.sup==="day");
-  $("miss").textContent=b.miss.length?"ناقص: "+b.miss.join("، "):"";
+  $("bar").classList.toggle("hide",op("prev"));
+  var readOnly=op("query"),canSend=canSendNow(d);
+  var miss=problems(b,plan,canSend),missOnly=navigator.onLine?b.miss:miss;
+  $("miss").textContent=miss.length?"ناقص: "+miss.join("، "):"";
   $("go").textContent=sending?"جارٍ…":readOnly?"اسأل":canSend?"سجّل وأرسل":"سجّل";
-  $("only").classList.toggle("hide",!canSend);
-  $("go").disabled=$("only").disabled=sending||!!b.miss.length;
+  $("only").classList.toggle("hide",!canSend||ownerWd());
+  $("go").disabled=sending||!!miss.length;$("only").disabled=sending||!!missOnly.length;
+}
+// الإرسال ومن غير نت: لازم القيد يبقى كامل
+function problems(b,plan,canSend){
+  var m=b.miss.slice();
+  if(plan&&!plan.none&&(canSend||!navigator.onLine))plan.miss.forEach(function(w){if(m.indexOf(w)<0)m.push(w)});
+  if(!m.length&&canSend&&plan&&!plan.none&&!compose(plan))m.push("رسالة المحاسب");
+  if(!navigator.onLine&&is("exp")&&!S.other&&!personal(b.d)&&!(S.band||b.d.guess))m.push("البند");
+  return m;
 }
 function render(){
   $("tabs").innerHTML=Object.keys(TABS).map(function(k){return '<button data-k="tab" data-v="'+k+'" class="t-'+k+(S.tab===k?' on':'')+'">'+TABS[k]+'</button>'}).join("");
@@ -366,34 +480,62 @@ function render(){
 function changed(){S.custom=null;S.editing=false}
 
 function uid(){return Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10)}
-function post(req){
-  var key=JSON.stringify(req);
-  if(S.sentBody!==key){S.rid=uid();S.sentBody=key}   // نفس القيد = نفس الرقم، فمايتسجلش مرتين
-  req.action="submit";req.rid=S.rid;sending=true;preview();
-  call(req).then(function(r){sending=false;done(r,req)}).catch(function(){sending=false;preview();
-    alertBox("لم يصل رد. راجع الشات أولًا. لو مفيش قيد اضغط الزرار تاني من غير تغيير، فلن يتكرر.")});
-}
 function alertBox(t){$("result").innerHTML='<div class="demo">'+esc(t)+'</div>';scrollTo(0,0)}
-function done(r,req){
-  if(!r.ok){preview();alertBox(r.error==="running"?"الطلب لسه بيتنفذ. راجع الشات.":r.error==="auth"?"انتهت الجلسة. أغلق الشاشة وافتحها تاني.":"خطأ: "+r.error+(r.check?" راجع الشات قبل الإعادة.":""));return}
-  var lines=[];
-  if(r.recorded)lines.push("✅ اتسجل");
-  if(r.sent)lines.push("📤 اتبعت للمحاسب");
-  else if(r.recorded&&req.send)lines.push("⏸️ لم تُرسل رسالة محاسب");
-  if(r.missing&&r.missing.length)lines.push("👈 أكمل في الشات: "+r.missing.join("، "));
-  if(!r.recorded&&!r.sent)lines.push("ℹ️ رد البوت:");
-  $("result").innerHTML='<div class="done">'+lines.map(esc).join("<br>")+'</div>'+(r.log||[]).map(function(t){return '<div class="card" style="margin-top:8px"><pre>'+esc(t)+'</pre></div>'}).join("")+
+function resultScreen(lines,log){
+  $("result").innerHTML='<div class="done">'+lines.map(esc).join("<br>")+'</div>'+(log||[]).map(function(t){return '<div class="card" style="margin-top:8px"><pre>'+esc(t)+'</pre></div>'}).join("")+
     '<div class="row"><button id="again" class="on">قيد جديد</button></div>';
-  $("form").classList.add("hide");$("bar").classList.add("hide");$("tabs").classList.add("hide");scrollTo(0,0);
+  hideForm();scrollTo(0,0);
+}
+// امسح وعدّل والاستعلام: محتاجين نت ومابيتحطوش في الانتظار
+function direct(req){
+  if(!navigator.onLine){alertBox("مفيش نت. العملية دي محتاجة نت.");return}
+  req.action="submit";req.rid=uid();sending=true;preview();
+  call(req).then(function(r){sending=false;if(!r.ok){preview();alertBox("خطأ: "+r.error);return}resultScreen(["ℹ️ رد البوت:"],r.log)})
+    .catch(function(){sending=false;preview();alertBox("لم يصل رد. راجع الشات.")});
 }
 function submit(send){
-  var b=build();if(b.miss.length||sending)return;
+  var b=build(),plan=previewPlan(),d=b.d,canSend=canSendNow(d);
+  if(sending)return;
+  if((send||!navigator.onLine?problems(b,plan,send&&canSend):b.miss).length)return;
   $("result").innerHTML="";
-  var req={sentence:b.sentence,send:send&&!op("query"),choices:b.choices};
+  if(op("query")){direct({sentence:b.sentence,send:false,choices:{}});return}
+  var req={sentence:b.sentence,send:(send&&canSend)||ownerWd(),choices:b.choices,ts:today(),site:usesSite()?d.site:null};
   if(b.ov)req.ov=b.ov;
+  var m=compose(plan);
+  delete req.choices.text;
+  if(m){
+    var fixed=plan.x.t==="me"||plan.x.t==="wdme";
+    req.x=m.x;req.ts=m.x.ts;
+    req.shown={base:m.text,text:S.custom!==null&&!fixed?S.custom:m.text,group:m.group,second:m.second};
+    if(m.x.t==="exp"){req.choices.band=m.x.band;if(d.kind)req.choices.kind=d.kind}
+  }
   if(takesPhotos()&&S.tx.length)req.tx=S.tx;
-  if(isInvoice()&&S.inv.length)req.inv=S.inv;
-  post(req);
+  if(isInvoice()){
+    if(S.inv.length)req.inv=S.inv;
+    var auto=autoSerial(),n=S.serial!==null&&num(S.serial)?num(S.serial):auto;
+    delete req.choices.serial;
+    if(req.send){req.serialSeen=auto;req.choices.serial=n}else if(n!==auto)req.choices.serial=n;
+  }
+  var state=Object.assign({},S,{open:{},editing:false,grpOpen:false});
+  var it={rid:uid(),created:Date.now(),status:"waiting",offline:!navigator.onLine,req:req,state:state};
+  sending=true;preview();
+  Q.put(it).then(function(){
+    navigator.serviceWorker&&navigator.serviceWorker.ready.then(function(g){return g.sync&&g.sync.register("rec")}).catch(function(){});
+    return navigator.onLine?flush():loadQueue();
+  }).then(function(){return Q.get(it.rid)}).then(function(cur){
+    sending=false;
+    if(!cur){resultScreen(["✅ تم"]);return}
+    var r=cur.result||{};
+    if(cur.status==="waiting"){cur.late=true;Q.put(cur).then(loadQueue);resultScreen(["⏳ محفوظ في الانتظار. لم يُسجَّل بعد.","يُرسل لما يرجع النت."]);return}
+    if(cur.status==="review"){drawQueue.open=true;loadQueue();resultScreen(["⚠️ لم يُسجَّل. راجعه في القائمة أعلاه."]);return}
+    var lines=[];
+    if(r.recorded)lines.push("✅ اتسجل");
+    if(r.sent)lines.push("📤 اتبعت للمحاسب");else if(req.send)lines.push("⏸️ لم تُرسل رسالة محاسب");
+    if(r.missing&&r.missing.length)lines.push("👈 أكمل في الشات: "+r.missing.join("، "));
+    if(isInvoice()&&req.choices.serial)C.nextSerial=Number(req.choices.serial)+1;
+    if(cur.status==="done"){cur.seen=true;Q.put(cur).then(loadQueue)}
+    resultScreen(lines.length?lines:["ℹ️ رد البوت:"],r.log);
+  }).catch(function(){sending=false;preview();alertBox("ماقدرتش أحفظ القيد على الهاتف. ماتسجلش حاجة.")});
 }
 function shrink(file){
   return new Promise(function(ok,no){
@@ -404,16 +546,19 @@ function shrink(file){
 }
 
 document.addEventListener("click",function(e){
-  var b=e.target.closest("button");if(!b||!C||sending)return;
+  var b=e.target.closest("button");if(!b||sending)return;
+  if(b.id==="pairBtn"){doPair();return}
+  if(b.id==="install"){if(installEvent){installEvent.prompt();installEvent=null;drawQueue()}return}
+  if(b.dataset.q){queueAction(b.dataset.q,b.dataset.r);return}
+  if(!C)return;
   if(b.dataset.open){S.open[b.dataset.open]=true;render();return}
-  if(b.id==="editBtn"){if(!S.editing&&S.custom===null)S.custom=(cache[S.pkey]||{}).text||null;S.editing=!S.editing;preview();return}
-  if(b.id==="retry"){S.pkey=null;preview();return}
+  if(b.id==="editBtn"){var m=compose(previewPlan());if(!S.editing&&S.custom===null)S.custom=m?m.text:null;S.editing=!S.editing;preview();return}
   if(b.id==="go"||b.id==="only"){submit(b.id==="go");return}
-  if(b.id==="again"){S=blank();$("amount").value="";$("item").value="";$("result").innerHTML="";$("tabs").classList.remove("hide");load();return}
+  if(b.id==="again"){S=blank();$("amount").value="";$("item").value="";$("result").innerHTML="";if(C){show();refresh()}else load();return}
   var k=b.dataset.k,v=b.dataset.v;if(!k)return;
   if(k==="grpOpen"){S.grpOpen=!S.grpOpen;preview();return}
-  if(k==="del"){if(!S.confirm){S.confirm=true;picks();return}post({sentence:"امسح",send:false,choices:{}});return}
-  if(k==="redo"){var t=clean(S.newSentence);if(t)post({sentence:"تعديل "+t,send:false,choices:{}});return}
+  if(k==="del"){if(!S.confirm){S.confirm=true;picks();return}direct({sentence:"امسح",send:false,choices:{}});return}
+  if(k==="redo"){var t=clean(S.newSentence);if(t)direct({sentence:"تعديل "+t,send:false,choices:{}});return}
   if(k==="tab"||k==="op"){var o=S;S=blank();S.tab=k==="tab"?v:"more";S.op=k==="op"?v:o.op;S.amount=o.amount;S.item=o.item;S.tx=o.tx}
   else if(k==="noInv"||k==="other")S[k]=!S[k];
   else if(k==="rm")S[v]=[];
@@ -445,8 +590,26 @@ document.addEventListener("keydown",function(e){if(e.key==="Enter"&&(e.target.id
 $("next").addEventListener("pointerdown",function(e){e.preventDefault()});
 $("next").addEventListener("click",function(){goNext("amount")});
 S=blank();
-if(TG){TG.ready();TG.expand()}
-load();
+addEventListener("online",function(){banner("");if(AUTH){refresh();flush()}if(C)preview()});
+addEventListener("offline",function(){banner("مفيش نت: القيد يفضل في الانتظار.");if(C)preview()});
+document.addEventListener("visibilitychange",function(){if(!document.hidden&&AUTH){refresh();flush()}});
+if(navigator.serviceWorker){navigator.serviceWorker.register("sw.js");navigator.serviceWorker.addEventListener("message",loadQueue)}
+function boot(){
+  var api=new URLSearchParams(location.search).get("api")||"";if(!APIRE.test(api))api="";
+  if(TG){TG.ready();TG.expand();INIT=TG.initData||""}
+  var link=parseLink(location.href);
+  if(link){pairScreen("",link);return}
+  Q.meta("auth").then(function(a){
+    if(INIT&&api){AUTH={api:api,init:INIT}}else AUTH=a||null;
+    if(!AUTH){pairScreen("");return}
+    loadQueue();load();
+  });
+}
+// سكربت تليجرام بيتحمل جوه تليجرام بس، عشان التطبيق المثبَّت يفتح من غير نت
+if(/tgWebApp/.test(location.hash)||window.TelegramWebviewProxy){
+  var sc=document.createElement("script");sc.src="https://telegram.org/js/telegram-web-app.js";
+  sc.onload=function(){TG=window.Telegram&&window.Telegram.WebApp;boot()};sc.onerror=boot;document.head.appendChild(sc);
+}else boot();
 </script>
 </body>
 </html>
